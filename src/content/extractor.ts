@@ -54,11 +54,17 @@ function postCleanText(text: string): string {
     return cleanedText.replace(/\s+/g, ' ').trim();
 }
 
-export function extractContent(document: Document): ExtractedContent {
+export function extractContent(document: Document, pageUrl?: string): ExtractedContent {
+    const resolvedUrl = pageUrl || window.location.href;
+    let hostname = window.location.hostname;
+    try {
+        hostname = new URL(resolvedUrl).hostname;
+    } catch {
+        /* fall back to window.location.hostname */
+    }
     // --- PAYWALL DETECTION (Pre-Parsing) ---
     // 0. Whitelist Check
     const safeDomains = ['blog.google', 'google.com', 'youtube.com', 'wikipedia.org', 'github.com'];
-    const hostname = window.location.hostname;
     const isWhitelisted = safeDomains.some(domain => hostname === domain || hostname.endsWith('.' + domain));
 
     // Check for common paywall indicators before we clean the DOM
@@ -462,7 +468,7 @@ export function extractContent(document: Document): ExtractedContent {
     }
 
     return {
-        url: window.location.href,
+        url: resolvedUrl,
         title: article.title || '',
         content: finalContent,
         contentHtml: finalHtml,

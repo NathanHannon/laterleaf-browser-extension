@@ -1,6 +1,7 @@
 import { useState, useEffect, useId } from 'react'
 import { useAuth, SignIn, UserButton } from '@clerk/chrome-extension'
 import { saveArticle, getUserPreferences } from '../lib/api'
+import { extractContent } from '../content/extractor'
 import './Popup.scss'
 
 const APP_URL = (import.meta.env.VITE_APP_URL as string | undefined) || 'https://app.laterleaf.com';
@@ -48,10 +49,6 @@ interface ArticleData {
   [key: string]: string | undefined;
 }
 
-type ExtractionResponse =
-  | { success: true; data: ArticleData }
-  | { success: false; error?: string };
-
 function Popup() {
   const { isLoaded, userId, getToken } = useAuth()
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
@@ -81,53 +78,51 @@ function Popup() {
   }, [userId, getToken]);
 
   useEffect(() => {
-    console.log('🚀 [Popup] Mounted, querying active tab...');
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
       const activeTab = tabs[0];
-      console.log('🚀 [Popup] Active tab found:', activeTab?.id, activeTab?.url);
 
-      if (activeTab?.id) {
-        // Check for restricted URLs
-        if (activeTab.url?.startsWith('chrome://') ||
-          activeTab.url?.startsWith('edge://') ||
-          activeTab.url?.startsWith('about:') ||
-          activeTab.url?.startsWith('chrome-extension://') ||
-          activeTab.url?.includes('chrome.google.com/webstore')) {
-          console.warn('⚠️ [Popup] Restricted URL detected');
-          setStatus('error');
-          setErrorMessage('Cannot save this type of page.');
-          return;
+      if (!activeTab?.id) return;
+
+      // Check for restricted URLs
+      if (
+        activeTab.url?.startsWith('chrome://') ||
+        activeTab.url?.startsWith('edge://') ||
+        activeTab.url?.startsWith('about:') ||
+        activeTab.url?.startsWith('chrome-extension://') ||
+        activeTab.url?.includes('chrome.google.com/webstore')
+      ) {
+        setStatus('error');
+        setErrorMessage('Cannot save this type of page.');
+        return;
+      }
+
+      try {
+        // On-demand activeTab capture via chrome.scripting (no background content_script needed)
+        const results = await chrome.scripting.executeScript({
+          target: { tabId: activeTab.id },
+          func: () => ({
+            html: document.documentElement.outerHTML,
+            url: window.location.href,
+          }),
+        });
+
+        const captured = results?.[0]?.result;
+        if (!captured?.html) {
+          throw new Error('Could not read page content.');
         }
 
-        // Send message to content script to extract content
-        console.log('🚀 [Popup] Sending EXTRACT_CONTENT message to tab', activeTab.id);
-        chrome.tabs.sendMessage(activeTab.id, { action: 'EXTRACT_CONTENT' }, (response: ExtractionResponse | undefined) => {
-          console.log('🚀 [Popup] Received response from content script:', response);
+        const parsedDoc = new DOMParser().parseFromString(captured.html, 'text/html');
+        // Ensure relative URLs resolve against the real page origin
+        const base = parsedDoc.createElement('base');
+        base.href = captured.url;
+        parsedDoc.head?.prepend(base);
 
-          if (chrome.runtime.lastError) {
-            console.error('❌ [Popup] Runtime error:', chrome.runtime.lastError);
-            setStatus('error');
-
-            const msg = chrome.runtime.lastError.message;
-            if (msg && msg.includes("Receiving end does not exist")) {
-              setErrorMessage('Please refresh this page to enable the extension.');
-            } else {
-              setErrorMessage('Could not connect to page. Try reloading.');
-            }
-            return;
-          }
-
-          if (response && response.success) {
-            console.log('✅ [Popup] Extraction successful:', response.data.title);
-            setArticleData(response.data);
-          } else {
-            console.error('❌ [Popup] Extraction failed:', response?.error);
-            setStatus('error');
-            setErrorMessage(response?.error || 'Failed to extract content');
-          }
-        });
-      } else {
-        console.warn('⚠️ [Popup] No active tab ID found');
+        const extracted = extractContent(parsedDoc, captured.url);
+        setArticleData(extracted as unknown as ArticleData);
+      } catch (err) {
+        console.error('[Popup] Extraction failed:', err);
+        setStatus('error');
+        setErrorMessage((err as Error)?.message || 'Could not extract content from this page.');
       }
     });
   }, []);
