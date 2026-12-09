@@ -32,7 +32,7 @@
     "@types/react": "^19.2.5",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",
-    "baseline-browser-mapping": "^2.9.19",
+    "baseline-browser-mapping": "^2.11.43",
     "clsx": "^2.1.1",
     "cross-env": "^7.0.3",
     "dompurify": "^3.3.0",
