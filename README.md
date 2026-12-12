@@ -36,7 +36,7 @@ In this mode, Vite compiles your code into static HTML, JS, and CSS files.
 1. `npm install`
 2. Create `.env` file:
    ```
-  VITE_CLERK_PUBLISHABLE_KEY=pk_test_...
+  VITE_APP_URL=http://localhost:5173
   VITE_API_BASE_URL=http://localhost:3000/api
   VITE_API_URL_VERSION=v1
    ```

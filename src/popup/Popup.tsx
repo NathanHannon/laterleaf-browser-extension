@@ -1,10 +1,16 @@
-import { useState, useEffect, useId } from 'react'
-import { useAuth, SignIn, UserButton } from '@clerk/chrome-extension'
-import { saveArticle, getUserPreferences } from '../lib/api'
-import { extractContent } from '../content/extractor'
-import './Popup.scss'
-
-const APP_URL = (import.meta.env.VITE_APP_URL as string | undefined) || 'https://app.laterleaf.com';
+import { useState, useEffect, useId } from 'react';
+import { saveArticle, getUserPreferences, UnauthorizedApiError } from '../lib/api';
+import {
+  APP_URL,
+  AUTH_STORAGE_KEY,
+  clearStoredAuth,
+  getStoredAuth,
+  signOutExtension,
+  startExtensionSignIn,
+  type StoredExtensionAuth,
+} from '../lib/auth';
+import { extractContent } from '../content/extractor';
+import './Popup.scss';
 
 function BrandLogo({ size = 24 }: { size?: number }) {
   const gradientId = useId();
@@ -50,32 +56,60 @@ interface ArticleData {
 }
 
 function Popup() {
-  const { isLoaded, userId, getToken } = useAuth()
-  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
-  const [errorMessage, setErrorMessage] = useState('')
-  const [articleData, setArticleData] = useState<ArticleData | null>(null)
+  const [authLoaded, setAuthLoaded] = useState(false);
+  const [auth, setAuth] = useState<StoredExtensionAuth | null>(null);
+  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [errorMessage, setErrorMessage] = useState('');
+  const [articleData, setArticleData] = useState<ArticleData | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    void getStoredAuth().then((stored) => {
+      if (active) {
+        setAuth(stored);
+        setAuthLoaded(true);
+      }
+    });
+
+    const handleStorageChange = (
+      changes: { [key: string]: chrome.storage.StorageChange },
+      areaName: string,
+    ) => {
+      if (areaName !== 'local' || !(AUTH_STORAGE_KEY in changes)) return;
+      const next = (changes[AUTH_STORAGE_KEY].newValue as StoredExtensionAuth | undefined) ?? null;
+      setAuth(next?.token ? next : null);
+    };
+
+    chrome.storage.onChanged.addListener(handleStorageChange);
+    return () => {
+      active = false;
+      chrome.storage.onChanged.removeListener(handleStorageChange);
+    };
+  }, []);
 
   useEffect(() => {
     async function applyPreferences() {
-      if (userId) {
-        try {
-          const token = await getToken();
-          if (token) {
-            const user = await getUserPreferences(token);
-            if (user) {
-              const appearance = user.preferredAppearance || 'light';
-              const theme = user.preferredTheme || 'default';
-              document.documentElement.setAttribute('data-appearance', appearance);
-              document.documentElement.setAttribute('data-theme', theme);
-            }
-          }
-        } catch (err) {
-          console.error('Failed to load user preferences', err);
+      if (!auth?.token) return;
+      try {
+        const user = await getUserPreferences(auth.token);
+        if (user) {
+          const appearance = user.preferredAppearance || 'light';
+          const theme = user.preferredTheme || 'default';
+          document.documentElement.setAttribute('data-appearance', appearance);
+          document.documentElement.setAttribute('data-theme', theme);
         }
+      } catch (err) {
+        if (err instanceof UnauthorizedApiError) {
+          await clearStoredAuth();
+          setAuth(null);
+          return;
+        }
+        console.error('Failed to load user preferences', err);
       }
     }
-    applyPreferences();
-  }, [userId, getToken]);
+    void applyPreferences();
+  }, [auth?.token]);
 
   useEffect(() => {
     chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
@@ -83,13 +117,15 @@ function Popup() {
 
       if (!activeTab?.id) return;
 
-      // Check for restricted URLs
       if (
         activeTab.url?.startsWith('chrome://') ||
         activeTab.url?.startsWith('edge://') ||
         activeTab.url?.startsWith('about:') ||
         activeTab.url?.startsWith('chrome-extension://') ||
-        activeTab.url?.includes('chrome.google.com/webstore')
+        activeTab.url?.startsWith('moz-extension://') ||
+        activeTab.url?.startsWith('safari-web-extension://') ||
+        activeTab.url?.includes('chrome.google.com/webstore') ||
+        activeTab.url?.includes('chromewebstore.google.com')
       ) {
         setStatus('error');
         setErrorMessage('Cannot save this type of page.');
@@ -97,7 +133,6 @@ function Popup() {
       }
 
       try {
-        // On-demand activeTab capture via chrome.scripting (no background content_script needed)
         const results = await chrome.scripting.executeScript({
           target: { tabId: activeTab.id },
           func: () => ({
@@ -112,7 +147,6 @@ function Popup() {
         }
 
         const parsedDoc = new DOMParser().parseFromString(captured.html, 'text/html');
-        // Ensure relative URLs resolve against the real page origin
         const base = parsedDoc.createElement('base');
         base.href = captured.url;
         parsedDoc.head?.prepend(base);
@@ -128,41 +162,57 @@ function Popup() {
   }, []);
 
   const handleSave = async () => {
-    if (!articleData) {
+    if (!articleData || !auth?.token) {
       return;
     }
 
     try {
       setStatus('saving');
-      const token = await getToken();
-      if (!token) {
-        throw new Error('Not authenticated');
-      }
-
-      await saveArticle(articleData, token);
+      await saveArticle(articleData, auth.token);
       setStatus('saved');
     } catch (error) {
+      if (error instanceof UnauthorizedApiError) {
+        await clearStoredAuth();
+        setAuth(null);
+        setStatus('idle');
+        return;
+      }
       console.error('[Popup] Save failed:', error);
       setStatus('error');
       setErrorMessage((error as Error).message);
     }
   };
 
-  if (!isLoaded) {
-    return <div>Loading...</div>
+  const handleSignOut = async () => {
+    await signOutExtension();
+    setAuth(null);
+    setStatus('idle');
+  };
+
+  if (!authLoaded) {
+    return <div className="popup-container">Loading...</div>;
   }
 
-  if (!userId) {
+  if (!auth?.token) {
     return (
       <div className="popup-container">
         <div className="popup-brand">
           <BrandLogo />
           <h2>LaterLeaf</h2>
         </div>
-        <p>Please sign in to save articles.</p>
-        <SignIn />
+        <div className="auth-prompt">
+          <p>Sign in with your LaterLeaf account to save articles to your library.</p>
+          <button
+            type="button"
+            className="save-button"
+            onClick={() => startExtensionSignIn()}
+          >
+            Sign in to LaterLeaf
+          </button>
+          <span className="auth-hint">Opens LaterLeaf in a new tab to connect securely.</span>
+        </div>
       </div>
-    )
+    );
   }
 
   return (
@@ -172,7 +222,13 @@ function Popup() {
           <BrandLogo />
           <h2>LaterLeaf</h2>
         </div>
-        <UserButton />
+        <button
+          type="button"
+          className="sign-out-button"
+          onClick={() => void handleSignOut()}
+        >
+          Sign out
+        </button>
       </header>
 
       <main>
@@ -182,7 +238,7 @@ function Popup() {
               <div className="article-preview">
                 <h3>{articleData.title}</h3>
                 <p>{articleData.excerpt}</p>
-                <button onClick={handleSave} className="save-button">
+                <button type="button" onClick={() => void handleSave()} className="save-button">
                   Save to LaterLeaf
                 </button>
               </div>
@@ -216,12 +272,12 @@ function Popup() {
           <div className="error-message">
             <h3>Error</h3>
             <p>{errorMessage}</p>
-            <button onClick={() => setStatus('idle')}>Try Again</button>
+            <button type="button" onClick={() => setStatus('idle')}>Try Again</button>
           </div>
         )}
       </main>
     </div>
-  )
+  );
 }
 
-export default Popup
+export default Popup;

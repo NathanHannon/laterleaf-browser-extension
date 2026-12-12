@@ -24,8 +24,7 @@
     "permissions": [
         "activeTab",
         "storage",
-        "scripting",
-        "cookies"
+        "scripting"
     ],
     "host_permissions": [
         "<all_urls>"

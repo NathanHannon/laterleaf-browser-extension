@@ -139,3 +139,40 @@ h2 {
 .error-message button:hover {
   border-color: var(--text-secondary);
 }
+
+.auth-prompt {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  p {
+    margin: 0;
+    font-size: 0.9rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+  }
+
+  .auth-hint {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    text-align: center;
+  }
+}
+
+.sign-out-button {
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  background-color: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--button-secondary-border, rgba(128, 128, 128, 0.35));
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+
+  &:hover {
+    color: var(--text-color);
+    border-color: var(--text-secondary);
+  }
+}

@@ -6,6 +6,13 @@ const apiBaseUrl =
     'http://localhost:3000/api';
 const apiVersion = import.meta.env.VITE_API_URL_VERSION || legacyApiVersion || 'v1';
 
+export class UnauthorizedApiError extends Error {
+    constructor(message = 'Your session expired. Please sign in again.') {
+        super(message);
+        this.name = 'UnauthorizedApiError';
+    }
+}
+
 export function apiUrl(path: string, version = apiVersion): string {
     const normalizedBaseUrl = apiBaseUrl.replace(/\/+$/, '');
     const normalizedVersion = version.replace(/^\/+|\/+$/g, '');
@@ -35,10 +42,14 @@ export async function saveArticle(data: SaveArticleData, token: string) {
 
     console.log('📡 [API] Response status:', response.status);
 
+    if (response.status === 401) {
+        throw new UnauthorizedApiError();
+    }
+
     if (!response.ok) {
-        const error = await response.json();
+        const error = await response.json().catch(() => ({}));
         console.error('❌ [API] Error response:', error);
-        throw new Error(error.error?.message || 'Failed to save article');
+        throw new Error(error.error?.message || error.message || 'Failed to save article');
     }
 
     const result = await response.json();
@@ -53,9 +64,14 @@ export async function getUserPreferences(token: string) {
         },
     });
 
+    if (response.status === 401) {
+        throw new UnauthorizedApiError();
+    }
+
     if (!response.ok) {
         throw new Error('Failed to fetch preferences');
     }
 
-    return response.json();
+    const data = await response.json();
+    return data?.user ?? data;
 }
