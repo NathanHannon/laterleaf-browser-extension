@@ -35,3 +35,4 @@ jspm_packages/
 .env
 .env.*.local
 .env.production
+laterleaf-chrome-1.0.0.zip
